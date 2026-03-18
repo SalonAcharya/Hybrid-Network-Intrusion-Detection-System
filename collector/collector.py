@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from datetime import datetime
 
 import joblib
 import numpy as np
@@ -19,33 +20,81 @@ model = joblib.load(MODEL_PATH)
 scaler = joblib.load(SCALER_PATH)
 
 
+def parse_ts(ts: str):
+    if not ts:
+        return None
+
+    ts = ts.replace("T", " ").replace("+0000", "")
+    try:
+        return datetime.strptime(ts, "%Y-%m-%d %H:%M:%S.%f")
+    except ValueError:
+        try:
+            return datetime.strptime(ts, "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return None
+
+
 def extract_features(event):
     """
-    Temporary minimal feature extraction.
-    For now, only protocol is converted to a numeric feature.
-    Later we should replace this with real feature mapping
-    using feature_list.json / live_detect.py.
+    Build the 8 features expected by the trained scaler/model.
+
+    Expected training features:
+    1. Destination Port
+    2. Flow Duration
+    3. Total Fwd Packets
+    4. Total Backward Packets
+    5. Total Length of Fwd Packets
+    6. Total Length of Bwd Packets
+    7. Flow Bytes/s
+    8. Flow Packets/s
     """
-    proto = event.get("proto", "TCP")
 
-    proto_map = {
-        "TCP": 1,
-        "UDP": 2,
-        "ICMP": 3
-    }
+    flow = event.get("flow", {})
 
-    proto_num = proto_map.get(proto, 0)
+    dest_port = float(event.get("dest_port", 0))
 
-    features = np.array([[proto_num]], dtype=float)
+    pkts_to_server = float(flow.get("pkts_toserver", 0))
+    pkts_to_client = float(flow.get("pkts_toclient", 0))
+
+    bytes_to_server = float(flow.get("bytes_toserver", 0))
+    bytes_to_client = float(flow.get("bytes_toclient", 0))
+
+    duration = 1.0
+    start_dt = parse_ts(flow.get("start"))
+    end_dt = parse_ts(flow.get("end"))
+
+    if start_dt and end_dt:
+        duration = max((end_dt - start_dt).total_seconds(), 0.000001)
+
+    flow_bytes_per_s = (bytes_to_server + bytes_to_client) / duration if duration > 0 else 0.0
+    flow_pkts_per_s = (pkts_to_server + pkts_to_client) / duration if duration > 0 else 0.0
+
+    features = np.array([[
+        dest_port,         # Destination Port
+        duration,          # Flow Duration
+        pkts_to_server,    # Total Fwd Packets
+        pkts_to_client,    # Total Backward Packets
+        bytes_to_server,   # Total Length of Fwd Packets
+        bytes_to_client,   # Total Length of Bwd Packets
+        flow_bytes_per_s,  # Flow Bytes/s
+        flow_pkts_per_s    # Flow Packets/s
+    ]], dtype=float)
+
     return scaler.transform(features)
 
 
 def send_to_backend(event, ml_label, confidence):
     alert_data = event.get("alert", {})
 
+    severity_map = {
+        1: "high",
+        2: "medium",
+        3: "low"
+    }
+
     payload = {
         "timestamp": event.get("timestamp"),
-        "severity": "medium",
+        "severity": severity_map.get(alert_data.get("severity", 2), "medium"),
         "src_ip": event.get("src_ip", "0.0.0.0"),
         "src_port": event.get("src_port", 0),
         "dest_ip": event.get("dest_ip", "0.0.0.0"),
@@ -103,11 +152,14 @@ def run():
             event_type = event.get("event_type", "missing")
             other_event_types[event_type] = other_event_types.get(event_type, 0) + 1
 
-            # Only process Suricata alert events
             if event_type != "alert":
                 continue
 
             alert_events += 1
+
+            if "flow" not in event:
+                print("[WARN] Alert event has no flow data, skipping")
+                continue
 
             try:
                 features = extract_features(event)
