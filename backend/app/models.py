@@ -29,6 +29,11 @@ class Alert(Base):
     ml_label = Column(String(64), nullable=False, index=True)
     confidence = Column(Float, nullable=True)
 
+    # NEW: "suricata" = detected by Suricata signature
+    #      "ml"       = detected by ML model only
+    #      "hybrid"   = both Suricata alert + ML confirmed attack
+    detection_type = Column(String(16), nullable=False, default="ml", index=True)
+
     raw_json = Column(Text, nullable=True)
 
 Index("idx_alerts_src_dest_time", Alert.src_ip, Alert.dest_ip, Alert.timestamp)

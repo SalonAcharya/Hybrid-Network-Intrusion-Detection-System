@@ -24,6 +24,9 @@ class AlertIn(BaseModel):
     ml_label: str
     confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
 
+    # NEW: who detected this event
+    detection_type: str = Field(default="ml", pattern="^(suricata|ml|hybrid)$")
+
     raw_json: Optional[str] = None
 
 
@@ -48,6 +51,7 @@ class AlertOut(BaseModel):
 
     ml_label: str
     confidence: Optional[float]
+    detection_type: str  # NEW
     raw_json: Optional[str]
 
     class Config:
@@ -64,5 +68,6 @@ class StatsOut(BaseModel):
     total_events: int
     severity_counts: Dict[str, int]
     ml_counts: Dict[str, int]
+    detection_type_counts: Dict[str, int]  # NEW
     top_src_ips: List[Dict[str, Any]]
     alerts_per_minute: List[Dict[str, Any]]

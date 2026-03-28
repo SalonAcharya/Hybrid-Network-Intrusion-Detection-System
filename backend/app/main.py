@@ -6,7 +6,7 @@ from .database import Base, engine, get_db
 from .schemas import AlertIn, AlertOut, AlertsList, StatsOut
 from . import crud
 
-app = FastAPI(title="Hybrid NIDS Backend", version="1.0.0")
+app = FastAPI(title="Hybrid NIDS Backend", version="2.0.0")
 
 Base.metadata.create_all(bind=engine)
 
@@ -28,12 +28,21 @@ def ingest_event(payload: AlertIn, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="ml_label cannot be empty")
     return crud.create_alert(db, payload)
 
+@app.get("/alerts/recent", response_model=list[AlertOut])
+def get_recent_alerts(
+    limit: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    """Live feed: returns the most recent N alerts. Used for real-time panel."""
+    return crud.get_recent_alerts(db, limit=limit)
+
 @app.get("/alerts", response_model=AlertsList)
 def get_alerts(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     severity: str | None = Query(None, pattern="^(low|medium|high)$"),
     ml_label: str | None = None,
+    detection_type: str | None = Query(None, pattern="^(suricata|ml|hybrid)$"),  # NEW
     search: str | None = None,
     db: Session = Depends(get_db),
 ):
@@ -43,6 +52,7 @@ def get_alerts(
         offset=offset,
         severity=severity,
         ml_label=ml_label,
+        detection_type=detection_type,
         search=search,
     )
     return {"total": total, "items": items}
