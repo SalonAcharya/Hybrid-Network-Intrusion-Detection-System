@@ -87,6 +87,7 @@ function exportCSV(alerts) {
 function exportPDF(alerts, stats) {
   const win = window.open("", "_blank");
   const now = new Date().toLocaleString();
+  const totalAlerts = stats?.total_events || alerts.length;
   const rows = alerts.slice(0, 50).map((a) => `
     <tr>
       <td>${new Date(a.timestamp).toLocaleString()}</td>
@@ -126,14 +127,14 @@ function exportPDF(alerts, stats) {
       .low { background: #d1fae5; color: #065f46; }
     </style></head><body>
     <h1>🛡 Hybrid NIDS — Security Report</h1>
-    <div class="meta">Generated: ${now} | Total Alerts: ${alerts.length}</div>
+    <div class="meta">Generated: ${now} | Total Alerts in Database: ${totalAlerts}</div>
     <div class="stats">
-      <div class="stat"><div class="stat-label">Total Alerts</div><div class="stat-value">${alerts.length}</div></div>
-      <div class="stat"><div class="stat-label">Suricata</div><div class="stat-value">${stats?.detection_type_counts?.suricata || 0}</div></div>
-      <div class="stat"><div class="stat-label">ML Only</div><div class="stat-value">${stats?.detection_type_counts?.ml || 0}</div></div>
+      <div class="stat"><div class="stat-label">Total Alerts</div><div class="stat-value">${totalAlerts}</div></div>
       <div class="stat"><div class="stat-label">Hybrid</div><div class="stat-value">${stats?.detection_type_counts?.hybrid || 0}</div></div>
-      <div class="stat"><div class="stat-label">Attacks</div><div class="stat-value">${alerts.filter(a => a.ml_label === "attack").length}</div></div>
-      <div class="stat"><div class="stat-label">High Severity</div><div class="stat-value">${alerts.filter(a => a.severity === "high").length}</div></div>
+      <div class="stat"><div class="stat-label">ML Only</div><div class="stat-value">${stats?.detection_type_counts?.ml || 0}</div></div>
+      <div class="stat"><div class="stat-label">Suricata</div><div class="stat-value">${stats?.detection_type_counts?.suricata || 0}</div></div>
+      <div class="stat"><div class="stat-label">Attacks</div><div class="stat-value">${stats?.ml_counts?.attack || 0}</div></div>
+      <div class="stat"><div class="stat-label">High Severity</div><div class="stat-value">${stats?.severity_counts?.high || 0}</div></div>
     </div>
     <table>
       <thead><tr>
@@ -164,7 +165,6 @@ export default function App() {
   const prevAlertIds = useRef(new Set());
   const exportRef    = useRef(null);
 
-  // Close dropdown when clicking outside
   useEffect(() => {
     const handler = (e) => {
       if (exportRef.current && !exportRef.current.contains(e.target)) {
@@ -179,7 +179,7 @@ export default function App() {
     try {
       setError("");
       const [alertsRes, statsRes] = await Promise.all([
-        fetch(`${API}/alerts?limit=200&offset=0`),
+        fetch(`${API}/alerts?limit=500&offset=0`),
         fetch(`${API}/stats?window_minutes=1440`),
       ]);
       if (!alertsRes.ok || !statsRes.ok) throw new Error("Failed");
@@ -226,12 +226,13 @@ export default function App() {
     });
   }, [alerts, search, severityFilter, detectionFilter]);
 
-  const totalAlerts   = alerts.length;
-  const suricataCount = alerts.filter((a) => a.detection_type === "suricata" || a.detection_type === "hybrid").length;
-  const mlOnlyCount   = alerts.filter((a) => a.detection_type === "ml").length;
-  const hybridCount   = alerts.filter((a) => a.detection_type === "hybrid").length;
-  const attackCount   = alerts.filter((a) => a.ml_label === "attack").length;
-  const highSevCount  = alerts.filter((a) => a.severity === "high").length;
+  // ── USE REAL STATS FROM DATABASE ─────────────────────────
+  const totalAlerts   = stats?.total_events || alerts.length;
+  const suricataCount = stats?.detection_type_counts?.suricata || 0;
+  const mlOnlyCount   = stats?.detection_type_counts?.ml || 0;
+  const hybridCount   = stats?.detection_type_counts?.hybrid || 0;
+  const attackCount   = stats?.ml_counts?.attack || alerts.filter((a) => a.ml_label === "attack").length;
+  const highSevCount  = stats?.severity_counts?.high || 0;
   const severityTotal = Math.max(stats?.total_events || 1, 1);
 
   const detectionPieData = [
@@ -296,8 +297,6 @@ export default function App() {
           </div>
         </div>
         <div className="topbar-right">
-
-          {/* EXPORT DROPDOWN */}
           <div className="export-wrap" ref={exportRef}>
             <button className="export-main-btn" onClick={() => setShowExport((v) => !v)}>
               ⬇ Export Report ▾
@@ -310,12 +309,11 @@ export default function App() {
                 </button>
                 <button className="export-option" onClick={() => { exportPDF(alerts, stats); setShowExport(false); }}>
                   📄 Export PDF
-                  <span className="export-hint">Full report with charts summary</span>
+                  <span className="export-hint">Full report with stats summary</span>
                 </button>
               </div>
             )}
           </div>
-
           <div className="live-badge"><span className="pulse-dot" />LIVE MONITORING</div>
           <div className="version-badge">v1.0.0</div>
           <div className={`status-badge ${error ? "status-error" : "status-ok"}`}>
